@@ -1,6 +1,7 @@
 import { chromium } from "@playwright/test";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { writeFile, mkdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
+import { readCheckedFile } from "./checked-files";
 
 const [
   referenceDirectory,
@@ -12,7 +13,7 @@ if (!referenceDirectory)
     "参照画像img1.png〜img3.pngのフォルダ、撮影フォルダ、出力フォルダを指定してください。",
   );
 const png = async (path: string) =>
-  `data:image/png;base64,${(await readFile(path)).toString("base64")}`;
+  `data:image/png;base64,${(await readCheckedFile(path)).toString("base64")}`;
 const [
   reviewReference,
   resultReference,

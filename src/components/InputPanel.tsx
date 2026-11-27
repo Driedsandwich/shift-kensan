@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CostNotice } from "./CostNotice";
 import { minimumWages } from "../data/minimum-wages";
 import { samples } from "../data/samples";
+import { photoDimensions } from "../core/image-dimensions";
 import type { ExtractionInput } from "../core/schema";
 export function todayJst() {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(
@@ -15,16 +16,29 @@ async function imageData(file: File): Promise<string> {
     );
   if (file.size > 15000000)
     throw new Error("1枚15MBまでの写真を選んでください。");
+  const dimensions = await photoDimensions(file);
+  if (!dimensions || dimensions.width < 1 || dimensions.height < 1)
+    throw new Error(
+      "写真の寸法を確認できません。JPEG・PNG・WebPで保存し直してください。",
+    );
+  const { width, height } = dimensions;
+  if (width > 8192 || height > 8192 || width * height > 24_000_000)
+    throw new Error(
+      "写真は縦横それぞれ8192px・合計2400万画素までです。小さくしてから選んでください。",
+    );
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
-  const c = canvas.getContext("2d")!;
-  c.fillStyle = "#fff";
-  c.fillRect(0, 0, canvas.width, canvas.height);
-  c.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
+  try {
+    const c = canvas.getContext("2d")!;
+    c.fillStyle = "#fff";
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    c.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  } finally {
+    bitmap.close();
+  }
   let quality = 0.85,
     data = canvas.toDataURL("image/jpeg", quality);
   while (data.length > 1000000 && quality > 0.35) {
@@ -76,7 +90,8 @@ export function InputPanel({
     try {
       if (files.length + images.length > 3)
         throw new Error("写真は3枚までです。");
-      const data = await Promise.all(Array.from(files).map(imageData));
+      const data: string[] = [];
+      for (const file of Array.from(files)) data.push(await imageData(file));
       setImages((p) => [...p, ...data]);
     } catch (e) {
       setImageError((e as Error).message);

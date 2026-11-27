@@ -5,6 +5,31 @@ import { createProvider } from "./providers";
 import { extractSheet } from "./pipeline";
 type Request = IncomingMessage & { body?: unknown };
 const MAX_BODY = 3400000;
+const TEN_MINUTES_MS = 600_000;
+const PAID_CALLS_MAX = 40;
+let paidWindow = -1;
+let paidCalls = 0;
+
+class PaidLimitError extends Error {
+  constructor(readonly retryAfter: number) {
+    super("有料の読み取り回数の上限です。");
+  }
+}
+
+const paidFetch: typeof fetch = (input, init) => {
+  const now = Date.now();
+  const window = Math.floor(now / TEN_MINUTES_MS);
+  if (window !== paidWindow) {
+    paidWindow = window;
+    paidCalls = 0;
+  }
+  if (paidCalls >= PAID_CALLS_MAX)
+    throw new PaidLimitError(
+      Math.ceil(((window + 1) * TEN_MINUTES_MS - now) / 1000),
+    );
+  paidCalls++;
+  return fetch(input, init);
+};
 const counters = new Map<string, { window: number; count: number }>();
 export function ipTicket(
   ip: string,
@@ -12,7 +37,7 @@ export function ipTicket(
   max: number,
   now = Date.now(),
 ) {
-  const window = Math.floor(now / 600000);
+  const window = Math.floor(now / TEN_MINUTES_MS);
   // IP自体は保存しない。原文・画像・氏名・結果は一切保持しない。
   const key = createHmac("sha256", secret)
     .update(`${window}:${ip}`)
@@ -150,9 +175,16 @@ export async function handler(req: Request, res: ServerResponse) {
   try {
     const provider = createProvider(
       input.forceMock || input.sampleId ? { AI_PROVIDER: "mock" } : process.env,
+      real ? paidFetch : fetch,
     );
     return reply(200, await extractSheet(input, provider));
-  } catch {
+  } catch (error) {
+    if (error instanceof PaidLimitError) {
+      res.setHeader("Retry-After", error.retryAfter);
+      return reply(429, {
+        error: `読み取りの回数の上限です。${error.retryAfter}秒後にお試しください。表の手入力で検算を続けられます。`,
+      });
+    }
     return reply(502, {
       error:
         "読み取りが完了しませんでした。接続・画像・AI設定を確認してください。表の手入力でも最後まで検算できます。",

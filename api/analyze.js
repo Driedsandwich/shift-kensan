@@ -4562,9 +4562,33 @@ function dropUnreadPaid(raw) {
 
 // server/http.ts
 var MAX_BODY = 34e5;
+var TEN_MINUTES_MS = 6e5;
+var PAID_CALLS_MAX = 40;
+var paidWindow = -1;
+var paidCalls = 0;
+var PaidLimitError = class extends Error {
+  constructor(retryAfter) {
+    super("\u6709\u6599\u306E\u8AAD\u307F\u53D6\u308A\u56DE\u6570\u306E\u4E0A\u9650\u3067\u3059\u3002");
+    this.retryAfter = retryAfter;
+  }
+};
+var paidFetch = (input, init) => {
+  const now = Date.now();
+  const window = Math.floor(now / TEN_MINUTES_MS);
+  if (window !== paidWindow) {
+    paidWindow = window;
+    paidCalls = 0;
+  }
+  if (paidCalls >= PAID_CALLS_MAX)
+    throw new PaidLimitError(
+      Math.ceil(((window + 1) * TEN_MINUTES_MS - now) / 1e3)
+    );
+  paidCalls++;
+  return fetch(input, init);
+};
 var counters = /* @__PURE__ */ new Map();
 function ipTicket(ip, secret, max, now = Date.now()) {
-  const window = Math.floor(now / 6e5);
+  const window = Math.floor(now / TEN_MINUTES_MS);
   const key = createHmac("sha256", secret).update(`${window}:${ip}`).digest("hex");
   for (const [k, v] of counters) if (v.window !== window) counters.delete(k);
   if (!counters.has(key) && counters.size >= 5e3) return false;
@@ -4671,10 +4695,17 @@ async function handler(req, res) {
   }
   try {
     const provider = createProvider(
-      input.forceMock || input.sampleId ? { AI_PROVIDER: "mock" } : process.env
+      input.forceMock || input.sampleId ? { AI_PROVIDER: "mock" } : process.env,
+      real ? paidFetch : fetch
     );
     return reply(200, await extractSheet(input, provider));
-  } catch {
+  } catch (error) {
+    if (error instanceof PaidLimitError) {
+      res.setHeader("Retry-After", error.retryAfter);
+      return reply(429, {
+        error: `\u8AAD\u307F\u53D6\u308A\u306E\u56DE\u6570\u306E\u4E0A\u9650\u3067\u3059\u3002${error.retryAfter}\u79D2\u5F8C\u306B\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002\u8868\u306E\u624B\u5165\u529B\u3067\u691C\u7B97\u3092\u7D9A\u3051\u3089\u308C\u307E\u3059\u3002`
+      });
+    }
     return reply(502, {
       error: "\u8AAD\u307F\u53D6\u308A\u304C\u5B8C\u4E86\u3057\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u63A5\u7D9A\u30FB\u753B\u50CF\u30FBAI\u8A2D\u5B9A\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u8868\u306E\u624B\u5165\u529B\u3067\u3082\u6700\u5F8C\u307E\u3067\u691C\u7B97\u3067\u304D\u307E\u3059\u3002"
     });

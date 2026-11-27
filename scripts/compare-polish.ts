@@ -1,6 +1,7 @@
 import { chromium } from "@playwright/test";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { writeFile, mkdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
+import { readCheckedFile } from "./checked-files";
 
 const output = resolve(process.argv[2] || "verification/polish");
 await mkdir(output, { recursive: true });
@@ -15,7 +16,7 @@ try {
     const images = await Promise.all(
       ["before", "after"].map(
         async (phase) =>
-          `data:image/png;base64,${(await readFile(join(output, phase, `result-${width}.png`))).toString("base64")}`,
+          `data:image/png;base64,${(await readCheckedFile(join(output, phase, `result-${width}.png`))).toString("base64")}`,
       ),
     );
     const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><title>シフト検算・変更前後 ${width}px</title>

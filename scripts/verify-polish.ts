@@ -1,12 +1,13 @@
 import { chromium, expect } from "@playwright/test";
 import { createServer } from "node:http";
-import { readFile, stat } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { writeFileSync, mkdirSync } from "node:fs";
+import { checkedFile, readDistAsset } from "./checked-files";
 // ビルド済みの本番HTML/JSとesbuildの関数1本を、Vercel相当の入口から検査する。
+const repoRoot = process.cwd();
 const { default: handler } = await import(
-  pathToFileURL(resolve("api/analyze.js")).href
+  pathToFileURL(await checkedFile("api/analyze.js", repoRoot)).href
 );
 process.env.AI_PROVIDER = "mock";
 process.env.IP_RATE_MAX = "200";
@@ -29,10 +30,7 @@ const server = createServer(async (req, res) => {
       res.end();
       return;
     }
-    const target = (await stat(path).catch(() => null))?.isDirectory()
-      ? resolve(path, "index.html")
-      : path;
-    const data = await readFile(target);
+    const { target, data } = await readDistAsset(path, repoRoot);
     const mime: Record<string, string> = {
       ".html": "text/html",
       ".js": "text/javascript",
