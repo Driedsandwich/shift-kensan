@@ -1,10 +1,12 @@
 import { chromium } from "@playwright/test";
-import { writeFile, mkdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
-import { readCheckedFile } from "./checked-files";
+import { prepareOutputDirectory, readCheckedFile, writeCheckedFile } from "./checked-files";
 
-const output = resolve(process.argv[2] || "verification/polish");
-await mkdir(output, { recursive: true });
+const outputArgument = process.argv[2];
+const output = await prepareOutputDirectory(
+  outputArgument || "verification/polish",
+  outputArgument ? resolve(outputArgument) : undefined,
+);
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.CHROMIUM_EXECUTABLE
@@ -24,7 +26,7 @@ try {
 <h1>シフト検算 / ${width === 390 ? "スマホの結果" : "パソコンの結果と根拠"}</h1>
 <p>同じ見本・入力1日分・差額2,387円。各画面 ${width} × ${width === 390 ? 844 : 1100}px。ローカルで実画面を撮影。</p>
 <div class="row"><figure><figcaption>変更前 / 深緑の一色</figcaption><img src="${images[0]}" alt="変更前の結果画面"></figure><figure><figcaption>変更後 / 緑 ＋ 暖かい琥珀</figcaption><img src="${images[1]}" alt="変更後の結果画面"></figure></div></html>`;
-    await writeFile(join(output, `comparison-${width}.html`), html);
+    await writeCheckedFile(join(output, `comparison-${width}.html`), html, output);
     const page = await browser.newPage({
       viewport: { width: width * 2 + 72, height: 1000 },
       deviceScaleFactor: 1,
@@ -34,10 +36,11 @@ try {
       await document.fonts.ready;
       await Promise.all(Array.from(document.images).map((img) => img.decode()));
     });
-    await page.screenshot({
-      path: join(output, `comparison-${width}.png`),
-      fullPage: true,
-    });
+    await writeCheckedFile(
+      join(output, `comparison-${width}.png`),
+      await page.screenshot({ fullPage: true }),
+      output,
+    );
     await page.close();
   }
 } finally {

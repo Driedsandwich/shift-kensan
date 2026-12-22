@@ -1,11 +1,16 @@
 import { constants } from "node:fs";
-import { lstat, open, readdir, realpath } from "node:fs/promises";
-import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
-function insideRelative(root: string, path: string) {
+function insideRelative(
+  root: string,
+  path: string,
+  message = "読み取り対象は指定されたディレクトリ内に置いてください。",
+) {
   const suffix = relative(root, path);
   if (isAbsolute(suffix) || suffix.split(sep)[0] === "..")
-    throw new Error("読み取り対象は指定されたディレクトリ内に置いてください。");
+    throw new Error(message);
   return suffix;
 }
 
@@ -81,4 +86,65 @@ export async function checkPublicTree(directory: string, repoRoot: string) {
     }
   }
   await checkEntries(directory);
+}
+
+const outputBoundary = "出力先は指定されたディレクトリ内に置いてください。";
+
+export async function prepareOutputDirectory(directory: string, root = process.cwd()) {
+  const target = resolve(directory);
+  insideRelative(resolve(root), target, outputBoundary);
+  let current = parse(target).root;
+  for (const part of relative(current, target).split(sep).filter(Boolean)) {
+    current = join(current, part);
+    const info = await lstat(current).catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      await mkdir(current).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "EEXIST") throw error;
+      });
+      return lstat(current);
+    });
+    if (info.isSymbolicLink())
+      throw new Error(`シンボリックリンクには出力できません。 ${current}`);
+    if (!info.isDirectory())
+      throw new Error(`出力先の親には通常のディレクトリが必要です。 ${current}`);
+  }
+  return target;
+}
+
+async function outputFileInfo(path: string) {
+  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (info?.isSymbolicLink())
+    throw new Error(`シンボリックリンクには出力できません。 ${path}`);
+  if (info && !info.isFile())
+    throw new Error(`出力先には通常ファイルが必要です。 ${path}`);
+  return info;
+}
+
+export async function writeCheckedFile(
+  path: string,
+  data: string | Uint8Array,
+  root = process.cwd(),
+) {
+  const target = resolve(path);
+  const parent = await prepareOutputDirectory(dirname(target), root);
+  const existing = await outputFileInfo(target);
+  const temporary = join(parent, `.output-${randomUUID()}`);
+  const file = await open(temporary, "wx");
+  try {
+    try {
+      await file.writeFile(data);
+      if (existing) await file.chmod(existing.mode & 0o777);
+    } finally {
+      await file.close();
+    }
+    if (!(await checkedPath(parent, parse(parent).root)).isDirectory())
+      throw new Error(`出力先の親には通常のディレクトリが必要です。 ${parent}`);
+    await outputFileInfo(target);
+    await rename(temporary, target);
+  } catch (error) {
+    await unlink(temporary).catch(() => {});
+    throw error;
+  }
 }

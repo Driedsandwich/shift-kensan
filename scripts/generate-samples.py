@@ -1,6 +1,7 @@
 """Readable, fictional evidence images, drawn as text/table assets. Requires Pillow; no AI image generator."""
 from PIL import Image, ImageDraw, ImageFont
 from pathlib import Path
+from checked_output import atomic_output
 root=Path(__file__).resolve().parents[1]
 import os
 font_path=os.environ.get('JAPANESE_FONT')
@@ -29,4 +30,5 @@ for id,letter,title,date,rows,pays in examples:
   d.line((85,y+55,1115,y+55),fill='#d4dfd0',width=2);d.text((105,y+7),k,font=font(28),fill='#374f3f');d.text((735,y+7),v,font=font(30),fill='#173c32');y+=60
  d.text((85,1345),'※人名・口座を含まない合成データです。',font=font(25),fill='#647666')
  d.text((85,1390),'※法定休日の指定なし。休憩なしの記載も本人が確認。',font=font(23),fill='#647666')
- im.save(root/'public'/'samples'/f'{id}.png',optimize=True)
+ with atomic_output(root/'public'/'samples'/f'{id}.png', root) as f:
+  im.save(f,format='PNG',optimize=True)

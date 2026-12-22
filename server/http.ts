@@ -1,12 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import { requestSchema } from "../src/core/schema";
 import { createProvider } from "./providers";
 import { extractSheet } from "./pipeline";
 type Request = IncomingMessage & { body?: unknown };
 const MAX_BODY = 3400000;
 const TEN_MINUTES_MS = 600_000;
-const PAID_CALLS_MAX = 40;
+const DEFAULT_PAID_CALLS_MAX = 40;
 let paidWindow = -1;
 let paidCalls = 0;
 
@@ -23,7 +24,12 @@ const paidFetch: typeof fetch = (input, init) => {
     paidWindow = window;
     paidCalls = 0;
   }
-  if (paidCalls >= PAID_CALLS_MAX)
+  const configuredMax = Number(process.env.PAID_CALLS_MAX);
+  const max =
+    Number.isSafeInteger(configuredMax) && configuredMax > 0
+      ? configuredMax
+      : DEFAULT_PAID_CALLS_MAX;
+  if (paidCalls >= max)
     throw new PaidLimitError(
       Math.ceil(((window + 1) * TEN_MINUTES_MS - now) / 1000),
     );
@@ -159,13 +165,17 @@ export async function handler(req: Request, res: ServerResponse) {
       error: `回数の上限です。${rate.retryAfter}秒後にお試しください。表の修正と検算は続けられます。`,
     });
   }
-  const ip = String(
-    req.headers["x-forwarded-for"] ?? req.socket?.remoteAddress ?? "unknown",
-  )
-    .split(",")[0]
-    .trim();
+  const address =
+    process.env.VERCEL === "1"
+      ? req.headers["x-vercel-forwarded-for"]
+      : req.socket?.remoteAddress;
+  const ip = typeof address === "string" ? address.trim() : "";
   if (
-    !ipTicket(ip, secret, Math.max(1, Number(process.env.IP_RATE_MAX) || 60))
+    !ipTicket(
+      isIP(ip) ? ip : "unknown",
+      secret,
+      Math.max(1, Number(process.env.IP_RATE_MAX) || 60),
+    )
   ) {
     res.setHeader("Retry-After", "600");
     return reply(429, {

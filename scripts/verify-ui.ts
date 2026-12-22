@@ -2,8 +2,12 @@ import { chromium, expect } from "@playwright/test";
 import { createServer } from "node:http";
 import { resolve, extname } from "node:path";
 import { pathToFileURL } from "node:url";
-import { writeFileSync, mkdirSync } from "node:fs";
-import { checkedFile, readDistAsset } from "./checked-files";
+import {
+  checkedFile,
+  prepareOutputDirectory,
+  readDistAsset,
+  writeCheckedFile,
+} from "./checked-files";
 // ビルド済みの本番HTML/JSとesbuildの関数1本を、Vercel相当の入口から検査する。
 const repoRoot = process.cwd();
 const { default: handler } = await import(
@@ -47,9 +51,9 @@ const server = createServer(async (req, res) => {
     res.end("Not found");
   }
 });
+await prepareOutputDirectory("verification", repoRoot);
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-mkdirSync("verification", { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.CHROMIUM_EXECUTABLE
@@ -70,10 +74,11 @@ try {
     await expect(
       page.getByRole("heading", { name: "見本で試す" }),
     ).toBeVisible();
-    await page.screenshot({
-      path: `verification/home-${viewport.width}.png`,
-      fullPage: true,
-    });
+    await writeCheckedFile(
+      `verification/home-${viewport.width}.png`,
+      await page.screenshot({ fullPage: true }),
+      repoRoot,
+    );
     for (const [label, gap] of [
       ["授業の前後が入っていない", "2,387"],
       ["22時を過ぎた分は？", "350"],
@@ -99,10 +104,11 @@ try {
         }),
       ).toBeVisible();
       if (gap === "2,387")
-        await page.screenshot({
-          path: `verification/result-${viewport.width}.png`,
-          fullPage: true,
-        });
+        await writeCheckedFile(
+          `verification/result-${viewport.width}.png`,
+          await page.screenshot({ fullPage: true }),
+          repoRoot,
+        );
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -223,7 +229,7 @@ try {
   });
   await context.close();
   expect(browserErrors).toEqual([]);
-  writeFileSync(
+  await writeCheckedFile(
     "verification/browser.json",
     JSON.stringify(
       {
@@ -235,6 +241,7 @@ try {
       null,
       2,
     ),
+    repoRoot,
   );
   console.log(
     `ブラウザ検証: ${checks.length}/${checks.length} 合格。JSエラー ${browserErrors.length}件。`,
