@@ -1,4 +1,4 @@
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeCheckedFile } from "../scripts/checked-files";
 import { calculate } from "../src/core/calculate";
 import { createProvider } from "../server/providers";
 import { extractSheet } from "../server/pipeline";
@@ -93,8 +93,7 @@ const report = {
   limitations:
     "合成の既知ケースの回帰評価。実際の写真・手書き・全契約形態の精度を示しません。mockの抽出精度はAI性能ではありません。",
 };
-mkdirSync("verification", { recursive: true });
-writeFileSync(
+await writeCheckedFile(
   `verification/evaluation-${real ? "real" : "mock"}.json`,
   JSON.stringify(report, null, 2),
 );

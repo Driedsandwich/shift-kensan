@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -183,4 +184,171 @@ it("配布対象の親が通常のディレクトリでなければZIPの作成�
   expect(result.status).toBe(1);
   expect(existsSync(archive)).toBe(false);
   expect(existsSync(manifest)).toBe(false);
+});
+
+it.each([
+  ["逆斜線", "集計\\見本.txt"],
+  ["ドライブ名", "C:見本.txt"],
+  ["C0制御文字", "集計\t見本.txt"],
+  ["C1制御文字", "集計\u0085見本.txt"],
+])(
+  "配布用ZIPは互換性のない名前を拒む (%s)",
+  (_label, name) => {
+    const { root, git, pack, archive, manifest } = sourceFixture();
+    writeFileSync(join(root, name), "公開見本");
+    git("add", "--", name);
+    expect(pack().status).toBe(1);
+    expect(existsSync(archive)).toBe(false);
+    expect(existsSync(manifest)).toBe(false);
+  },
+);
+
+it("配布用ZIPは日本語と空白を含む通常の名前を保つ", () => {
+  const { root, git, pack, archive } = sourceFixture();
+  const name = "資料 集計.txt";
+  writeFileSync(join(root, name), "公開見本");
+  git("add", "--", name);
+  const result = pack();
+  expect(result.status, result.stderr).toBe(0);
+  const contents = spawnSync(
+    "python3",
+    [
+      "-c",
+      "import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]).decode())",
+      archive,
+      `fixture/${name}`,
+    ],
+    { encoding: "utf8" },
+  );
+  expect(contents.status, contents.stderr).toBe(0);
+  expect(contents.stdout.trimEnd()).toBe("公開見本");
+});
+
+it("配布用ZIPは格納先の名前にも同じ条件を適用する", () => {
+  const { root, archive } = sourceFixture();
+  const renamed = join(root, "..", "配布\t見本");
+  renameSync(root, renamed);
+  const result = spawnSync("python3", ["-B", "scripts/package-source.py"], {
+    cwd: renamed,
+    encoding: "utf8",
+  });
+  expect(result.status).toBe(1);
+  expect(existsSync(archive)).toBe(false);
+  expect(existsSync(join(renamed, "SOURCE-MANIFEST.json"))).toBe(false);
+});
+
+it("配布用ZIPは各名前の部品を確認する", () => {
+  const result = spawnSync(
+    "python3",
+    [
+      "-B",
+      "-c",
+      [
+        "import runpy, sys",
+        "check_name = runpy.run_path(sys.argv[1])['check_name']",
+        "for name in sys.argv[2:]:",
+        "    try:",
+        "        check_name(name)",
+        "    except ValueError:",
+        "        continue",
+        "    raise AssertionError(repr(name))",
+      ].join("\n"),
+      "scripts/package-source.py",
+      "資料//集計.txt",
+      "資料/./集計.txt",
+      "資料/../集計.txt",
+    ],
+    { encoding: "utf8" },
+  );
+  expect(result.status, result.stderr).toBe(0);
+});
+
+function runEvaluation(root: string) {
+  return spawnSync(
+    process.execPath,
+    [
+      "--import",
+      resolve("node_modules/tsx/dist/loader.mjs"),
+      resolve("eval/run.ts"),
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+}
+
+it.each(["output", "parent"])("評価結果の出力を通常のファイルに限定する (%s)", (part) => {
+  const root = temporaryDirectory();
+  const parent = join(root, "verification");
+  if (part === "output") mkdirSync(parent);
+  symlinkSync(
+    join(root, "missing", part),
+    part === "output" ? join(parent, "evaluation-mock.json") : parent,
+  );
+
+  const result = runEvaluation(root);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("シンボリックリンク");
+  expect(existsSync(join(root, "missing"))).toBe(false);
+});
+
+it("評価結果を通常の出力先に生成して更新する", () => {
+  const root = temporaryDirectory();
+  const output = join(root, "verification", "evaluation-mock.json");
+  const first = runEvaluation(root);
+  expect(first.status, first.stderr).toBe(0);
+  const report = JSON.parse(readFileSync(output, "utf8"));
+  expect(report.mode).toBe("mock");
+  expect(report.calculation.passed).toBe(report.calculation.total);
+  expect(report.extraction.casesPassed).toBe(report.extraction.casesTotal);
+  writeFileSync(output, "以前の出力");
+  const second = runEvaluation(root);
+  expect(second.status, second.stderr).toBe(0);
+  expect(JSON.parse(readFileSync(output, "utf8")).calculation).toEqual(
+    report.calculation,
+  );
+});
+
+function sourceArchiveFixture() {
+  const root = temporaryDirectory();
+  const script = join(root, "scripts", "archive-sources.py");
+  const directory = join(root, "docs", "sources");
+  mkdirSync(join(root, "scripts"));
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(script, readFileSync("scripts/archive-sources.py"));
+  return {
+    root,
+    directory,
+    manifest: join(directory, "manifest.json"),
+    run: () =>
+      spawnSync(
+        "python3",
+        [
+          "-B",
+          "-c",
+          "import io, runpy, sys, urllib.request; urllib.request.urlopen = lambda *args, **opts: io.BytesIO(b'fixture'); runpy.run_path(sys.argv[1], run_name='__main__')",
+          script,
+        ],
+        { cwd: root, encoding: "utf8", env: { ...process.env, PYTHONPATH: resolve("scripts") } },
+      ),
+  };
+}
+
+it("一次資料の一覧を通常のファイルに限定する", () => {
+  const { root, manifest, run } = sourceArchiveFixture();
+  symlinkSync(join(root, "missing", "manifest.json"), manifest);
+  const result = run();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("シンボリックリンク");
+  expect(existsSync(join(root, "missing"))).toBe(false);
+});
+
+it("一次資料と一覧を通常の出力先に保存する", () => {
+  const { directory, manifest, run } = sourceArchiveFixture();
+  const result = run();
+  expect(result.status, result.stderr).toBe(0);
+  const entries = JSON.parse(readFileSync(manifest, "utf8"));
+  expect(entries).toHaveLength(11);
+  for (const entry of entries) {
+    expect(entry.bytes).toBe(7);
+    expect(readFileSync(join(directory, entry.file), "utf8")).toBe("fixture");
+  }
 });

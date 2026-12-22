@@ -3,8 +3,12 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 import { pathToFileURL } from "node:url";
-import { writeFileSync, mkdirSync } from "node:fs";
-import { checkedFile, readDistAsset } from "./checked-files";
+import {
+  checkedFile,
+  prepareOutputDirectory,
+  readDistAsset,
+  writeCheckedFile,
+} from "./checked-files";
 // ビルド済みの本番HTML/JSとesbuildの関数1本を、Vercel相当の入口から検査する。
 const repoRoot = process.cwd();
 const { default: handler } = await import(
@@ -48,10 +52,13 @@ const server = createServer(async (req, res) => {
     res.end("Not found");
   }
 });
+const outputArgument = process.env.C3_OUTPUT;
+const output = await prepareOutputDirectory(
+  outputArgument || "verification/c3",
+  outputArgument ? resolve(outputArgument) : repoRoot,
+);
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-const output = process.env.C3_OUTPUT || "verification/c3";
-mkdirSync(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.CHROMIUM_EXECUTABLE
@@ -102,11 +109,16 @@ try {
       );
       await page.mouse.move(0, 0);
       await page.waitForTimeout(400);
-      await page.screenshot({ path: `${output}/${name}-${width}.png` });
-      await page.screenshot({
-        path: `${output}/${name}-${width}-full.png`,
-        fullPage: true,
-      });
+      await writeCheckedFile(
+        `${output}/${name}-${width}.png`,
+        await page.screenshot(),
+        output,
+      );
+      await writeCheckedFile(
+        `${output}/${name}-${width}-full.png`,
+        await page.screenshot({ fullPage: true }),
+        output,
+      );
     };
     await page.goto(base);
     const sampleHeading = await page
@@ -244,7 +256,7 @@ try {
   }
   expect(errors).toEqual([]);
   expect(externalRequests).toEqual([]);
-  writeFileSync(
+  await writeCheckedFile(
     `${output}/design-checks.json`,
     JSON.stringify(
       {
@@ -257,6 +269,7 @@ try {
       null,
       2,
     ),
+    output,
   );
   console.log(
     `C3画面検証: ${checks.length}/${checks.length} 合格。JSエラー ${errors.length}件。外部リクエスト ${externalRequests.length}件。`,

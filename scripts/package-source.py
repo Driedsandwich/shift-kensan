@@ -4,9 +4,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 from tempfile import TemporaryDirectory
+from unicodedata import category
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 MANIFEST = Path("SOURCE-MANIFEST.json")
@@ -14,6 +16,17 @@ DENIED_PARTS = {
     ".git", ".vercel", ".ssh", ".aws", ".gnupg", "node_modules", "dist", "__pycache__",
 }
 DENIED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+
+
+def check_name(name):
+    parts = re.split(r"[/\\]", name)
+    if (
+        "\\" in name
+        or any(category(char) == "Cc" for char in name)
+        or any(part in {"", ".", ".."} or re.match(r"^[A-Za-z]:", part) for part in parts)
+    ):
+        raise ValueError(f"配布できない名前が含まれています: {name!r}")
+    return name
 
 
 def checked_path(root, relative):
@@ -37,7 +50,7 @@ def tracked_files(root):
             continue
         metadata, name = record.split(b"\t", 1)
         mode, _, stage = metadata.split(b" ")
-        relative = Path(os.fsdecode(name))
+        relative = Path(check_name(os.fsdecode(name)))
         if mode not in {b"100644", b"100755"} or stage != b"0":
             raise ValueError(f"通常ファイルとして追跡されていません: {relative}")
         for part in relative.parts:
@@ -62,7 +75,11 @@ def read_file(root, relative):
 
 def package(root):
     archive = root.parent / "shift-kensan-source.zip"
-    files = tracked_files(root)
+    files = [
+        (relative, check_name(f"{root.name}/{relative.as_posix()}"))
+        for relative in tracked_files(root)
+    ]
+    manifest_name = check_name(f"{root.name}/{MANIFEST.as_posix()}")
     for directory, name in [(root, MANIFEST), (archive.parent, Path(archive.name))]:
         try:
             checked_path(directory, name)
@@ -74,9 +91,9 @@ def package(root):
         manifest_path = Path(manifest_dir) / MANIFEST
         entries = []
         with ZipFile(zip_path, "w", ZIP_DEFLATED) as output:
-            for relative in files:
+            for relative, name in files:
                 data, mode = read_file(root, relative)
-                info = ZipInfo((Path(root.name) / relative).as_posix())
+                info = ZipInfo(name)
                 info.external_attr = mode << 16
                 output.writestr(info, data, compress_type=ZIP_DEFLATED)
                 entries.append({
@@ -85,7 +102,7 @@ def package(root):
                     "sha256": hashlib.sha256(data).hexdigest(),
                 })
             manifest = json.dumps({"files": entries}, ensure_ascii=False, indent=2) + "\n"
-            output.writestr((Path(root.name) / MANIFEST).as_posix(), manifest)
+            output.writestr(manifest_name, manifest)
         manifest_path.write_text(manifest, encoding="utf-8")
         manifest_path.replace(root / MANIFEST)
         zip_path.replace(archive)

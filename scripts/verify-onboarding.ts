@@ -2,8 +2,12 @@ import { chromium, expect } from "@playwright/test";
 import { createServer } from "node:http";
 import { resolve, extname } from "node:path";
 import { pathToFileURL } from "node:url";
-import { writeFileSync, mkdirSync } from "node:fs";
-import { checkedFile, readDistAsset } from "./checked-files";
+import {
+  checkedFile,
+  prepareOutputDirectory,
+  readDistAsset,
+  writeCheckedFile,
+} from "./checked-files";
 // ビルド済みの本番HTML/JSとesbuildの関数1本を、Vercel相当の入口から検査する。
 const repoRoot = process.cwd();
 const { default: handler } = await import(
@@ -47,12 +51,15 @@ const server = createServer(async (req, res) => {
     res.end("Not found");
   }
 });
+const outputArgument = process.env.ONBOARD_OUTPUT;
+const output = await prepareOutputDirectory(
+  outputArgument || "verification/onboarding",
+  outputArgument ? resolve(outputArgument) : repoRoot,
+);
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
 // Additional onboarding checks; the existing calculation/API/UI cases stay intact.
-const output = process.env.ONBOARD_OUTPUT || "verification/onboarding";
-mkdirSync(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.CHROMIUM_EXECUTABLE
@@ -118,11 +125,16 @@ try {
           window.scrollTo({ top: 0, behavior: "instant" }),
         );
       await page.mouse.move(0, 0);
-      await page.screenshot({ path: `${output}/${name}-${width}.png` });
-      await page.screenshot({
-        path: `${output}/${name}-${width}-full.png`,
-        fullPage: true,
-      });
+      await writeCheckedFile(
+        `${output}/${name}-${width}.png`,
+        await page.screenshot(),
+        output,
+      );
+      await writeCheckedFile(
+        `${output}/${name}-${width}-full.png`,
+        await page.screenshot({ fullPage: true }),
+        output,
+      );
     };
     await page.goto(base);
     await checkStep(1);
@@ -282,9 +294,10 @@ try {
     browserErrors: errors,
     externalRequests,
   };
-  writeFileSync(
+  await writeCheckedFile(
     `${output}/onboarding-checks.json`,
     JSON.stringify(report, null, 2),
+    output,
   );
   console.log(
     `導線検証: ${checks.length}/${checks.length} 合格。JSエラー ${errors.length}件、外部リクエスト ${externalRequests.length}件。`,

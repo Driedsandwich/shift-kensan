@@ -1,12 +1,11 @@
 import { chromium } from "@playwright/test";
-import { writeFile, mkdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
-import { readCheckedFile } from "./checked-files";
+import { prepareOutputDirectory, readCheckedFile, writeCheckedFile } from "./checked-files";
 
 const [
   referenceDirectory,
   captureDirectory = "verification/c3",
-  outputDirectory = "verification/c3",
+  outputArgument,
 ] = process.argv.slice(2);
 if (!referenceDirectory)
   throw new Error(
@@ -37,8 +36,11 @@ const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><title>C3 見
 <h2>スマホ / 読み取りの確認・検算の結果</h2><div class="row mobile">${figure("確認 · 見本", "390 × 844", reviewReference)}${figure("確認 · 実装", "390 × 844", review)}${figure("結果 · 見本", "390 × 844", resultReference)}${figure("結果 · 実装", "390 × 844", result)}</div>
 <h2>パソコン / 結果と根拠</h2><div class="row desktop">${figure("見本", "1440 × 900 → 同じ表示幅に縮小", desktopReference)}${figure("実装", "1280 × 1100 → 同じ表示幅に縮小", desktop)}</div>
 <footer>実装は元の確認チェックと詳細な設定を維持。スマホの質問は16px・複数行とし、続きはスクロールで表示します。全体画像は screenshots の「-full.png」に収録。</footer></html>`;
-await mkdir(outputDirectory, { recursive: true });
-await writeFile(join(outputDirectory, "comparison.html"), html);
+const outputDirectory = await prepareOutputDirectory(
+  outputArgument || "verification/c3",
+  outputArgument ? resolve(outputArgument) : undefined,
+);
+await writeCheckedFile(join(outputDirectory, "comparison.html"), html, outputDirectory);
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.CHROMIUM_EXECUTABLE
@@ -55,10 +57,11 @@ try {
     await document.fonts.ready;
     await Promise.all(Array.from(document.images).map((img) => img.decode()));
   });
-  await page.screenshot({
-    path: join(outputDirectory, "comparison.png"),
-    fullPage: true,
-  });
+  await writeCheckedFile(
+    join(outputDirectory, "comparison.png"),
+    await page.screenshot({ fullPage: true }),
+    outputDirectory,
+  );
   console.log(resolve(outputDirectory, "comparison.png"));
 } finally {
   await browser.close();
