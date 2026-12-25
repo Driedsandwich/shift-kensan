@@ -22,7 +22,7 @@ npm ci
 npm run dev
 ```
 
-表示されたローカルURLを開きます。環境変数がなくても mock が動きます。「見本で試す」→表を確認→確認チェック→「この内容で検算する」で最後まで進めます。
+表示されたローカルURLを開きます。環境変数がなくても mock が動きます。「見本で試す」→表を確認→確認チェック→「差額の見込みを見る →」で最後まで進めます。
 
 | 見本 | 内容 | 初期設定での結果 |
 |---|---|---|
@@ -34,7 +34,7 @@ npm run dev
 
 ## 動作確認の結果
 
-- `npm test`：vitest **119/119件が合格**。詳細は [verification/RESULTS.md](verification/RESULTS.md) および [vitest.json](verification/vitest.json) を参照。
+- `npm test`：vitest の記録は **121/121件が合格**（5 ファイル分。[vitest.json](verification/vitest.json)）。いまの `tests/` には 8 ファイルあります。画面の検証は [verification/RESULTS.md](verification/RESULTS.md) を参照。`RESULTS.md` は公開前の時点の記録で、単体試験の数（119 件）と「実AI評価・外部公開は未実施」はその時点のものです。
 - `npm run build`：TypeScript、Vite、esbuildの関数バンドルが成功。
 - `npm run eval`：手計算の正解41件との一致率100%。自由文10件のmock抽出は53/53項目、100%。
 - `npm run verify:ui`：**14/14項目合格、JavaScriptエラー0件**。本番ビルドと関数バンドルを起動し、390px・1440pxのブラウザで確認。[結果](verification/browser.json)とスクリーンショットを同梱。
@@ -181,4 +181,4 @@ Vite＋React＋TypeScript、開発API middleware、providerの環境変数、署
 - 接続先：AI&（OpenAI 互換の口）の google/gemma-4-31b-it。公開デモと同じ構成です。
 - 正解を先に決めた架空のシフト表・明細・メモ 16 件：差額は 15 件で正解と一致しました。1 件は休憩の時刻を読み違えて計算が止まりました。評価の途中で、AI が読めなかった金額を空で返した行を計算から外す直しを入れています。
 - 比べ：同じ 16 件を AI に一度にまとめて頼む方式では、最低賃金が差額に効く 6 件で 0/6、16 件すべてで最低賃金を違う額で述べました。
-- 限界：作者が作った合成データだけの評価です。実際の明細では試していません。
+- 限界：作者が作った合成データだけの評価です。実際の明細では試していません。上の 16 件の入力と結果のファイルは、このリポジトリには入れていません。
