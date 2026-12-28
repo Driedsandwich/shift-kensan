@@ -26,8 +26,12 @@ export function CountedAmount({ value }: { value: number | null }) {
     const tick = (now: number) => {
       start ??= now;
       const progress = Math.min((now - start) / 600, 1);
-      setDisplay(Math.round(value * (1 - (1 - progress) ** 3)));
-      if (progress < 1) frame = requestAnimationFrame(tick);
+      if (progress === 1) {
+        finish();
+        return;
+      }
+      setDisplay(Math.min(value, Math.round(value * (1 - (1 - progress) ** 3))));
+      frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     preference.addEventListener("change", onPreferenceChange);

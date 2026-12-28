@@ -361,10 +361,10 @@ export function ReviewPanel({
               <input
                 type="number"
                 min="0"
-                value={p.amount}
+                value={p.amount ?? ""}
                 onChange={(e) =>
                   change((s) => {
-                    s.monthlyPaid[i].amount = Number(e.target.value);
+                    s.monthlyPaid[i].amount = nullable(e.target.value);
                   })
                 }
               />
@@ -385,7 +385,7 @@ export function ReviewPanel({
             change((s) => {
               s.monthlyPaid.push({
                 month: s.shifts[0]?.date?.slice(0, 7) || todayJst().slice(0, 7),
-                amount: 0,
+                amount: null,
               });
             })
           }

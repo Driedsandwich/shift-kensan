@@ -206,6 +206,49 @@ try {
   await page
     .getByRole("button", { name: "入力と結果を消して、最初に戻る" })
     .click();
+  await page.getByRole("button", { name: "表を手で入力する" }).click();
+  await page.getByLabel("時給（円）", { exact: true }).fill("1400");
+  await page.getByLabel("勤務日", { exact: true }).fill("2026-11-04");
+  await page.getByLabel("開始", { exact: true }).fill("17:00");
+  await page.getByLabel("終了", { exact: true }).fill("21:00");
+  await page
+    .getByText("月の支払額を入力する（日ごとの額が不明なとき）", {
+      exact: true,
+    })
+    .click();
+  await page.getByRole("button", { name: "＋ 月の支払額を追加" }).click();
+  const monthlyAmount = page.getByLabel("支払額（円）", { exact: true });
+  const compareMonthly = async () => {
+    await page.getByRole("checkbox", { name: /表と計算の条件を確認/ }).check();
+    await page.getByRole("button", { name: "差額の見込みを見る →" }).click();
+  };
+  const editMonthly = async () => {
+    await page
+      .getByRole("button", { name: "表と条件を直して計算し直す" })
+      .click();
+    await page
+      .getByText("月の支払額を入力する（日ごとの額が不明なとき）", {
+        exact: true,
+      })
+      .click();
+  };
+  await compareMonthly();
+  await expect(page.getByTestId("gap")).toHaveText("未計算");
+  await editMonthly();
+  await monthlyAmount.fill("0");
+  await compareMonthly();
+  await expect(page.getByTestId("gap")).toContainText("5,600");
+  await editMonthly();
+  await monthlyAmount.fill("");
+  await compareMonthly();
+  await expect(page.getByTestId("gap")).toHaveText("未計算");
+  checks.push({
+    name: "月の支払額は空欄と明示した0円を区別する",
+    passed: true,
+  });
+  await page
+    .getByRole("button", { name: "入力と結果を消して、最初に戻る" })
+    .click();
   await page.route("**/api/analyze", async (route) => {
     if (route.request().method() === "POST") await route.abort();
     else await route.continue();

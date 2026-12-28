@@ -19825,9 +19825,12 @@ var sheetSchema = external_exports.object({
   shifts: external_exports.array(shiftSchema).max(62),
   monthlyPaid: external_exports.array(
     external_exports.object({
-      month: external_exports.string().regex(/^2026-(?:0[1-9]|1[0-2])$/),
-      amount: external_exports.number().min(0).max(1e7)
-    }).strict()
+      month: external_exports.union([external_exports.string().regex(/^2026-(?:0[1-9]|1[0-2])$/), external_exports.literal("")]),
+      amount: external_exports.number().min(0).max(1e7).nullable()
+    }).strict().refine((p) => p.month !== "" || p.amount === null, {
+      path: ["month"],
+      message: "\u6708\u306E\u652F\u6255\u984D\u306E\u5BFE\u8C61\u6708\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044"
+    })
   ).max(9),
   questions: external_exports.array(external_exports.string().max(200)).max(3),
   messageTemplate: external_exports.string().max(1500)
@@ -19996,6 +19999,8 @@ function interval(start, end) {
 
 // src/core/mock.ts
 var rangePattern = /(\d{1,2}):([0-5]\d)\s*(?:〜|～|~|—|－|-|から)\s*(?:翌(?:日)?)?(\d{1,2}):([0-5]\d)/g;
+var paidPattern = /(?:支払(?:われた)?(?:額)?|支給(?:額)?|受取(?:額)?)\s*(\d+)\s*円/;
+var noBreakPattern = /休憩\s*(?:なし|0分)/;
 function clock(h, m) {
   return `${h.padStart(2, "0")}:${m}`;
 }
@@ -20017,6 +20022,8 @@ function mockExtract(input2) {
   ) || null;
   const dates = [...text.matchAll(/(2026)[/年-](\d{1,2})[/月-](\d{1,2})日?/g)];
   let chunks = [];
+  let sharedPaid;
+  let sharedNoBreak = false;
   if (dates.length) {
     chunks = dates.map((m, i) => ({
       date: `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`,
@@ -20024,15 +20031,41 @@ function mockExtract(input2) {
     }));
   } else if (/先週/.test(text)) {
     const now = dayNumber(input2.referenceDate), dow = new Date(input2.referenceDate).getUTCDay(), monday = now - (dow + 6) % 7 - 7;
+    const weekText = text.slice(text.indexOf("\u5148\u9031") + 2).replace(/^\s*[のは]?\s*/, "");
+    const weekdays = "\u6708\u706B\u6C34\u6728\u91D1\u571F\u65E5";
     const labels = [
-      ...text.matchAll(
-        /([月火水木金土日])(?:曜(?:日)?)?(?=[\s、・と曜日]|\d|$)/g
+      ...weekText.matchAll(
+        /([月火水木金土日])曜日?|(?<![^\s、,・。とは])([月火水木金土日])(?=[\s、,・。とはのにも\d]|$)/g
       )
-    ].map((m) => m[1]);
-    chunks = [...new Set(labels)].map((d) => ({
-      date: dayString(monday + "\u6708\u706B\u6C34\u6728\u91D1\u571F\u65E5".indexOf(d)),
-      text
+    ];
+    const byDate = /* @__PURE__ */ new Map();
+    const group = /* @__PURE__ */ new Set();
+    let splitGroups = false;
+    for (const [i, label] of labels.entries()) {
+      group.add(dayString(monday + weekdays.indexOf(label[1] ?? label[2])));
+      const next = labels[i + 1];
+      const facts = weekText.slice(label.index + label[0].length, next?.index);
+      if (next && /^[\s、,・とはのも]*$/.test(facts)) continue;
+      if (next) splitGroups = true;
+      for (const date5 of group) {
+        const previous = byDate.get(date5);
+        byDate.set(date5, previous ? `${previous}\u3002${facts}` : facts);
+      }
+      group.clear();
+    }
+    chunks = Array.from(byDate, ([date5, facts]) => ({
+      date: date5,
+      text: splitGroups ? facts : text
     }));
+    if (splitGroups) {
+      sharedPaid = text.match(
+        new RegExp(`(?:\u6BCE\u65E5|\u5404\u65E5)(?:\u306E|\u306F)?\\s*${paidPattern.source}`)
+      )?.[1];
+      const sharedDays = byDate.size === 2 ? "(?:\u6BCE\u65E5|\u5404\u65E5|\u4E21\u65E5\u3068\u3082)" : "(?:\u6BCE\u65E5|\u5404\u65E5)";
+      sharedNoBreak = new RegExp(
+        `${sharedDays}(?:\u306E|\u306F)?\\s*${noBreakPattern.source}`
+      ).test(text);
+    }
   }
   if (!chunks.length && text.trim()) chunks = [{ date: null, text }];
   for (const chunk of chunks) {
@@ -20040,13 +20073,8 @@ function mockExtract(input2) {
     s.blocks = [];
     s.evidence = chunk.text.slice(0, 1500);
     s.classes = Number(chunk.text.match(/(?:授業\s*)?(\d+)\s*コマ/)?.[1]) || null;
-    s.paid = chunk.text.match(
-      /(?:支払(?:われた)?(?:額)?|支給(?:額)?|受取(?:額)?)\s*(\d+)\s*円/
-    )?.[1] !== void 0 ? Number(
-      chunk.text.match(
-        /(?:支払(?:われた)?(?:額)?|支給(?:額)?|受取(?:額)?)\s*(\d+)\s*円/
-      )[1]
-    ) : null;
+    const paid = chunk.text.match(paidPattern)?.[1] ?? sharedPaid;
+    s.paid = paid === void 0 ? null : Number(paid);
     for (const m of chunk.text.matchAll(rangePattern)) {
       const before = chunk.text.slice(Math.max(0, m.index - 10), m.index);
       const after = chunk.text.slice(
@@ -20063,22 +20091,34 @@ function mockExtract(input2) {
     }
     for (const kind of ["\u6E96\u5099", "\u5831\u544A\u66F8", "\u7814\u4FEE", "\u7247\u4ED8\u3051"]) {
       if (s.blocks.some((b) => b.kind === kind)) continue;
-      const re = new RegExp(`${kind}\\s*(\\d+)\\s*\u5206`);
-      const m = chunk.text.match(re);
-      if (m)
+      const durationFirst = chunk.text.match(
+        new RegExp(
+          `(?:^|[\u3002\u3001,.\\n]|(?:\u52E4\u52D9|\u6388\u696D)(?:\u306E)?)\\s*(\u524D|\u5F8C)\u306B\\s*(\\d+)\\s*\u5206\\s*${kind}(?:\u3057\u305F|\u3057\u307E\u3057\u305F)?(?=\\s*(?:$|[\u3002\u3001,.()\\n]|\u3068(?:\u524D|\u5F8C)\u306B))`
+        )
+      );
+      const explicit = durationFirst && Number(durationFirst[2]) !== 0 ? durationFirst : null;
+      const kindFirst = chunk.text.match(new RegExp(`${kind}\\s*(\\d+)\\s*\u5206`));
+      const minutes = explicit?.[2] ?? kindFirst?.[1];
+      if (minutes) {
+        const before = explicit ? explicit[1] === "\u524D" : kind === "\u6E96\u5099";
+        const relative = {
+          edge: before ? "before" : "after",
+          minutes: Number(minutes)
+        };
+        const canNormalize = !explicit || blockSchema.shape.relative.safeParse(relative).success;
+        if (!canNormalize)
+          s.uncertain.push(`${kind}\u306E\u5206\u6570\u304C\u7BC4\u56F2\u5916\u3067\u3059\u3002\u958B\u59CB\u30FB\u7D42\u4E86\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002`);
         s.blocks.push({
           kind,
           start: null,
           end: null,
-          relative: {
-            edge: kind === "\u6E96\u5099" ? "before" : "after",
-            minutes: Number(m[1])
-          },
+          relative: canNormalize ? relative : void 0,
           instructed: /指示|義務/.test(text) ? "yes" : "unknown"
         });
+      }
     }
     if (!s.blocks.length) s.blocks = blankShift().blocks;
-    if (!/休憩\s*(?:なし|0分)/.test(chunk.text) && !s.blocks.some((b) => b.kind === "\u4F11\u61A9"))
+    if (!sharedNoBreak && !noBreakPattern.test(chunk.text) && !s.blocks.some((b) => b.kind === "\u4F11\u61A9"))
       s.uncertain.push(
         "\u4F11\u61A9\u306E\u6709\u7121\u30FB\u6642\u523B\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u4F11\u61A9\u6642\u9593\u3060\u3051\u306E\u8A18\u8F09\u3067\u306F\u6642\u523B\u3092\u63A8\u5B9A\u3057\u307E\u305B\u3093\u3002"
       );

@@ -325,6 +325,27 @@ try {
         );
         pass(`${label} / 再検算で再生・途中でreduceに切替→即確定`);
       }
+      await page.emulateMedia({ reducedMotion });
+      await page
+        .getByRole("button", { name: "入力と結果を消して、最初に戻る" })
+        .click();
+      await page.getByRole("button", { name: /記録と支払いが合う/ }).click();
+      await page.getByRole("button", { name: "勤務1を直す" }).click();
+      await page.getByLabel("この日の支払額（控除前・円）").fill("5599.25");
+      await page
+        .getByText("計算の条件を確認・変更する", { exact: true })
+        .click();
+      await page.getByLabel("月の合計の円未満").selectOption("exact");
+      await page
+        .getByRole("checkbox", { name: /表と計算の条件を確認/ })
+        .check();
+      await page.getByRole("button", { name: "差額の見込みを見る →" }).click();
+      await page.clock.runFor(700);
+      await expect(page.getByTestId("message")).toContainText(
+        "差額の見込みは0.75円",
+      );
+      await expect(page.getByTestId("gap")).toHaveText("0.75 円");
+      pass(`${label} / 差額の表示が演出後も相談文の円未満と一致`);
       await context.close();
     }
   }

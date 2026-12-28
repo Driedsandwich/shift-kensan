@@ -252,6 +252,24 @@ try {
     await page.getByRole("button", { name: "差額の見込みを見る →" }).click();
     await expect(page.getByTestId("gap")).toHaveText("未計算");
     await fits("支払額が未入力");
+    await page
+      .getByRole("button", { name: "入力と結果を消して、最初に戻る" })
+      .click();
+    const memo = `確認用のメモ：11月の給与 🗓️ ${"A".repeat(300)}`;
+    await page.getByLabel("シフトや給与についてのメモ").fill(memo);
+    await page
+      .getByLabel("明細・シフトの写真（3枚まで）")
+      .setInputFiles(await checkedFile("public/samples/night.png", repoRoot));
+    await expect(page.getByAltText("送信前の写真1")).toBeVisible();
+    await page.getByRole("button", { name: "表を手で入力する" }).click();
+    await expect(page.getByLabel("勤務日", { exact: true })).toBeVisible();
+    await expect(page.getByAltText("確認用の元画像1")).toBeVisible();
+    await page.getByText("元のメモ・写真と見比べる", { exact: true }).click();
+    await expect(
+      page.locator(".original").getByText(memo, { exact: true }),
+    ).toBeVisible();
+    pass(`${width}px / 選んだ写真とメモを手入力の表で参照できる`);
+    await fits("手入力の長いメモを開いた状態");
     await context.close();
   }
   expect(errors).toEqual([]);

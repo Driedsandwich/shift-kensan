@@ -59,10 +59,14 @@ export const sheetSchema = z
       .array(
         z
           .object({
-            month: z.string().regex(/^2026-(?:0[1-9]|1[0-2])$/),
-            amount: z.number().min(0).max(10000000),
+            month: z.union([z.string().regex(/^2026-(?:0[1-9]|1[0-2])$/), z.literal("")]),
+            amount: z.number().min(0).max(10000000).nullable(),
           })
-          .strict(),
+          .strict()
+          .refine((p) => p.month !== "" || p.amount === null, {
+            path: ["month"],
+            message: "月の支払額の対象月を入力してください",
+          }),
       )
       .max(9),
     questions: z.array(z.string().max(200)).max(3),
