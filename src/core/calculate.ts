@@ -72,8 +72,14 @@ export function requiredBreak(minutes: number) {
   return minutes > 480 ? 60 : minutes > 360 ? 45 : 0;
 }
 export function calculate(raw: Sheet, options: Settings): Calculation {
-  const sheet = sheetSchema.parse(raw),
-    settings = settingsSchema.parse(options);
+  const monthlyPaid = raw?.monthlyPaid;
+  const sheet = sheetSchema.parse({
+    ...raw,
+    monthlyPaid: Array.isArray(monthlyPaid)
+      ? monthlyPaid.filter((p) => p?.amount !== null)
+      : monthlyPaid,
+  });
+  const settings = settingsSchema.parse(options);
   if (!sheet.shifts.length) throw new Error("勤務日を追加してください。");
   if (sheet.payType === "hourly" && sheet.rate === null)
     throw new Error("時給を入力してください。");
@@ -290,11 +296,10 @@ export function calculate(raw: Sheet, options: Settings): Calculation {
   warnings.add(
     "支払額は、対象期間が同じ税・保険の控除前の賃金（通常分と割増）です。交通費・賞与等と手取り額を混ぜないでください。",
   );
-  const monthlyPaid = sheet.monthlyPaid.filter((p) => p.amount !== null);
   const months: MonthResult[] = [];
   for (const month of [...new Set(days.map((d) => d.date.slice(0, 7)))]) {
     const ds = days.filter((d) => d.date.startsWith(month));
-    const overrides = monthlyPaid.filter((p) => p.month === month);
+    const overrides = sheet.monthlyPaid.filter((p) => p.month === month);
     if (overrides.length > 1) throw new Error("月の支払額が重複しています。");
     const paid =
       overrides[0]?.amount ??
@@ -316,7 +321,7 @@ export function calculate(raw: Sheet, options: Settings): Calculation {
         : null,
     });
   }
-  for (const p of monthlyPaid)
+  for (const p of sheet.monthlyPaid)
     if (!months.some((m) => m.month === p.month))
       throw new Error(`${p.month}: 月の支払額に対応する勤務がありません。`);
   const paid = months.some((m) => m.paid === null)
