@@ -12,10 +12,75 @@ import { dayNumber, dayString } from "./time";
 const rangePattern =
   /(\d{1,2}):([0-5]\d)\s*(?:〜|～|~|—|－|-|から)\s*(?:翌(?:日)?)?(\d{1,2}):([0-5]\d)/g;
 const paidPattern =
-  /(?:支払(?:われた)?(?:額)?|支給(?:額)?|受取(?:額)?)\s*(\d+)\s*円/;
+  /(?:支払(?:われた)?(?:額)?|支給(?:額)?|受取(?:額)?)\s*(?:は\s*)?(\d+)\s*円/;
 const noBreakPattern = /休憩\s*(?:なし|0分)/;
+const weekdayPattern =
+  /([月火水木金土日])曜日?|(?<![^\s、,・。とは(])([月火水木金土日])(?=[\s、,・。とはのにも)\d]|$)/g;
+const classCountPattern = /(?:授業\s*)?(\d+)\s*コマ/;
+const dailyClassCountPattern =
+  /(?:授業\s*)?(?!1\s*コマ\s*\d+\s*[分円])(\d+)\s*コマ/;
 function clock(h: string, m: string) {
   return `${h.padStart(2, "0")}:${m}`;
+}
+function readBlocks(
+  text: string,
+  payType: Sheet["payType"],
+  instructed: boolean,
+) {
+  const blocks: Block[] = [];
+  const uncertain: string[] = [];
+  for (const m of text.matchAll(rangePattern)) {
+    const before = text.slice(Math.max(0, m.index! - 10), m.index!);
+    const after = text.slice(
+      m.index! + m[0].length,
+      m.index! + m[0].length + 4,
+    );
+    const kind = (before.match(/(準備|報告書|研修|片付け|休憩)\s*$/)?.[1] ??
+      after.match(/^\s*(休憩)/)?.[1] ??
+      (payType === "class" ? "授業" : "勤務")) as Block["kind"];
+    blocks.push({
+      kind,
+      start: clock(m[1], m[2]),
+      end: clock(m[3], m[4]),
+      instructed:
+        ["勤務", "授業", "休憩"].includes(kind) || instructed
+          ? "yes"
+          : "unknown",
+    });
+  }
+  for (const kind of ["準備", "報告書", "研修", "片付け"] as const) {
+    if (blocks.some((b) => b.kind === kind)) continue;
+    const durationFirst = text.match(
+      new RegExp(
+        `(?:^|[。、,.\\n]|(?:勤務|授業)(?:の)?)\\s*(前|後)に\\s*(\\d+)\\s*分\\s*${kind}` +
+          `(?:した|しました)?(?!\\s*\\(\\s*(?:予定のみ|この日はやっていない|誤記)\\s*\\))` +
+          `(?=\\s*(?:$|[。、,.()\\n]|と(?:前|後)に))`,
+      ),
+    );
+    const explicit =
+      durationFirst && Number(durationFirst[2]) !== 0 ? durationFirst : null;
+    const kindFirst = text.match(new RegExp(`${kind}\\s*(\\d+)\\s*分`));
+    const minutes = explicit?.[2] ?? kindFirst?.[1];
+    if (minutes) {
+      const before = explicit ? explicit[1] === "前" : kind === "準備";
+      const relative: NonNullable<Block["relative"]> = {
+        edge: before ? "before" : "after",
+        minutes: Number(minutes),
+      };
+      const canNormalize =
+        !explicit || blockSchema.shape.relative.safeParse(relative).success;
+      if (!canNormalize)
+        uncertain.push(`${kind}の分数が範囲外です。開始・終了を確認してください。`);
+      blocks.push({
+        kind,
+        start: null,
+        end: null,
+        relative: canNormalize ? relative : undefined,
+        instructed: instructed ? "yes" : "unknown",
+      });
+    }
+  }
+  return { blocks, uncertain };
 }
 export function mockExtract(input: ExtractionInput): Sheet {
   if (input.sampleId)
@@ -39,8 +104,10 @@ export function mockExtract(input: ExtractionInput): Sheet {
     ) || null;
   const dates = [...text.matchAll(/(2026)[/年-](\d{1,2})[/月-](\d{1,2})日?/g)];
   let chunks: { date: string | null; text: string }[] = [];
+  let sharedText = "";
   let sharedPaid: string | undefined;
   let sharedNoBreak = false;
+  let splitGroups = false;
   if (dates.length) {
     chunks = dates.map((m, i) => ({
       date: `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`,
@@ -50,23 +117,22 @@ export function mockExtract(input: ExtractionInput): Sheet {
     const now = dayNumber(input.referenceDate),
       dow = new Date(input.referenceDate).getUTCDay(),
       monday = now - ((dow + 6) % 7) - 7;
-    const weekText = text
+    let weekText = text
       .slice(text.indexOf("先週") + 2)
       .replace(/^\s*[のは]?\s*/, "");
+    let labels = [...weekText.matchAll(weekdayPattern)];
+    if (!labels.length) {
+      weekText = text;
+      labels = [...weekText.matchAll(weekdayPattern)];
+    }
     const weekdays = "月火水木金土日";
-    const labels = [
-      ...weekText.matchAll(
-        /([月火水木金土日])曜日?|(?<![^\s、,・。とは])([月火水木金土日])(?=[\s、,・。とはのにも\d]|$)/g,
-      ),
-    ];
     const byDate = new Map<string, string>();
     const group = new Set<string>();
-    let splitGroups = false;
     for (const [i, label] of labels.entries()) {
       group.add(dayString(monday + weekdays.indexOf(label[1] ?? label[2])));
       const next = labels[i + 1];
       const facts = weekText.slice(label.index! + label[0].length, next?.index);
-      if (next && /^[\s、,・とはのも]*$/.test(facts)) continue;
+      if (next && /^(?:[\s、,・とはのも]|および|及び)*$/.test(facts)) continue;
       if (next) splitGroups = true;
       for (const date of group) {
         const previous = byDate.get(date);
@@ -79,84 +145,65 @@ export function mockExtract(input: ExtractionInput): Sheet {
       text: splitGroups ? facts : text,
     }));
     if (splitGroups) {
-      sharedPaid = text.match(
-        new RegExp(`(?:毎日|各日)(?:の|は)?\\s*${paidPattern.source}`),
-      )?.[1];
+      // 曜日が出る前にまとめて書いた内容は、各日の記載がないときに使う。
+      const prefix = weekText.slice(0, labels[0].index);
       const sharedDays = byDate.size === 2 ? "(?:毎日|各日|両日とも)" : "(?:毎日|各日)";
-      sharedNoBreak = new RegExp(
-        `${sharedDays}(?:の|は)?\\s*${noBreakPattern.source}`,
-      ).test(text);
+      const daily = `${sharedDays}(?:の|は)?[\\s、,]*`;
+      const sharedBreak = text.match(
+        new RegExp(`${daily}(休憩\\s*${rangePattern.source})`),
+      )?.[1];
+      sharedText = sharedBreak ? `${prefix}。${sharedBreak}` : prefix;
+      sharedPaid =
+        text.match(new RegExp(`${daily}${paidPattern.source}`))?.[1] ??
+        prefix.match(paidPattern)?.[1];
+      sharedNoBreak =
+        noBreakPattern.test(prefix) ||
+        new RegExp(`${daily}${noBreakPattern.source}`).test(text);
     }
   }
   if (!chunks.length && text.trim()) chunks = [{ date: null, text }];
+  const instructed = /指示|義務/.test(text);
+  const shared = readBlocks(sharedText, input.payType, instructed);
+  const sharedClasses = Number(sharedText.match(classCountPattern)?.[1]) || null;
+  let previousNoBreak = false;
   for (const chunk of chunks) {
     const s = blankShift(chunk.date);
-    s.blocks = [];
+    const sameAsPrevious =
+      splitGroups && /^\s*も同じ(?:です)?(?=\s*(?:[。、,.]|$))/.test(chunk.text);
+    const previous = sameAsPrevious ? sheet.shifts.at(-1) : undefined;
+    const noBreak: boolean =
+      noBreakPattern.test(chunk.text) ||
+      sharedNoBreak ||
+      (sameAsPrevious && previousNoBreak);
+    const local = readBlocks(chunk.text, input.payType, instructed);
+    const inherited = previous ?? shared;
+    s.blocks = local.blocks;
+    s.uncertain = local.uncertain;
+    const localKinds = new Set(local.blocks.map((block) => block.kind));
+    for (const block of inherited.blocks) {
+      if (localKinds.has(block.kind) || (noBreak && block.kind === "休憩"))
+        continue;
+      s.blocks.push({ ...block });
+      s.uncertain.push(
+        ...inherited.uncertain.filter((note) => note.startsWith(block.kind)),
+      );
+    }
     s.evidence = chunk.text.slice(0, 1500);
-    s.classes =
-      Number(chunk.text.match(/(?:授業\s*)?(\d+)\s*コマ/)?.[1]) || null;
-    const paid = chunk.text.match(paidPattern)?.[1] ?? sharedPaid;
-    s.paid = paid === undefined ? null : Number(paid);
-    for (const m of chunk.text.matchAll(rangePattern)) {
-      const before = chunk.text.slice(Math.max(0, m.index! - 10), m.index!);
-      const after = chunk.text.slice(
-        m.index! + m[0].length,
-        m.index! + m[0].length + 4,
-      );
-      const kind = (before.match(/(準備|報告書|研修|片付け|休憩)\s*$/)?.[1] ??
-        after.match(/^\s*(休憩)/)?.[1] ??
-        (input.payType === "class" ? "授業" : "勤務")) as Block["kind"];
-      s.blocks.push({
-        kind,
-        start: clock(m[1], m[2]),
-        end: clock(m[3], m[4]),
-        instructed:
-          ["勤務", "授業", "休憩"].includes(kind) || /指示|義務/.test(text)
-            ? "yes"
-            : "unknown",
-      });
-    }
-    for (const kind of ["準備", "報告書", "研修", "片付け"] as const) {
-      if (s.blocks.some((b) => b.kind === kind)) continue;
-      const durationFirst = chunk.text.match(
-        new RegExp(
-          `(?:^|[。、,.\\n]|(?:勤務|授業)(?:の)?)\\s*(前|後)に\\s*(\\d+)\\s*分\\s*${kind}` +
-            `(?:した|しました)?(?=\\s*(?:$|[。、,.()\\n]|と(?:前|後)に))`,
-        ),
-      );
-      const explicit = durationFirst && Number(durationFirst[2]) !== 0
-        ? durationFirst
-        : null;
-      const kindFirst = chunk.text.match(new RegExp(`${kind}\\s*(\\d+)\\s*分`));
-      const minutes = explicit?.[2] ?? kindFirst?.[1];
-      if (minutes) {
-        const before = explicit ? explicit[1] === "前" : kind === "準備";
-        const relative: NonNullable<Block["relative"]> = {
-          edge: before ? "before" : "after",
-          minutes: Number(minutes),
-        };
-        const canNormalize =
-          !explicit || blockSchema.shape.relative.safeParse(relative).success;
-        if (!canNormalize)
-          s.uncertain.push(`${kind}の分数が範囲外です。開始・終了を確認してください。`);
-        s.blocks.push({
-          kind,
-          start: null,
-          end: null,
-          relative: canNormalize ? relative : undefined,
-          instructed: /指示|義務/.test(text) ? "yes" : "unknown",
-        });
-      }
-    }
+    const fallbackClasses = previous?.classes ?? sharedClasses;
+    const classesPattern =
+      fallbackClasses === null ? classCountPattern : dailyClassCountPattern;
+    s.classes = Number(chunk.text.match(classesPattern)?.[1]) || fallbackClasses;
+    const paid = chunk.text.match(paidPattern)?.[1];
+    s.paid =
+      paid === undefined
+        ? (previous?.paid ?? (sharedPaid === undefined ? null : Number(sharedPaid)))
+        : Number(paid);
     if (!s.blocks.length) s.blocks = blankShift().blocks;
-    if (
-      !sharedNoBreak &&
-      !noBreakPattern.test(chunk.text) &&
-      !s.blocks.some((b) => b.kind === "休憩")
-    )
+    if (!noBreak && !s.blocks.some((b) => b.kind === "休憩"))
       s.uncertain.push(
         "休憩の有無・時刻を確認してください。休憩時間だけの記載では時刻を推定しません。",
       );
+    previousNoBreak = noBreak;
     if (!s.date)
       s.uncertain.push("年月日が不明です。曜日だけからは日付を決めません。");
     sheet.shifts.push(s);
