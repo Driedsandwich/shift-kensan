@@ -230,7 +230,7 @@ export default function App() {
             provider={provider}
             error={error}
             onExtract={extract}
-            onManual={(prefecture, payType) => {
+            onManual={(prefecture, payType, input) => {
               setIsSample(false);
               setEditIndex(0);
               setSheet({
@@ -238,7 +238,7 @@ export default function App() {
                 shifts: [blankShift()],
               });
               setSettings({ ...defaultSettings });
-              setOriginal({ text: "", images: [] });
+              setOriginal(input);
               setUsed("本人が手入力");
               setConfirmed(false);
               move(1);
@@ -247,7 +247,7 @@ export default function App() {
         </div>
         {step === 1 && original.images.length > 0 && (
           <section className="panel original">
-            <h2>読み取った給与明細（写真）</h2>
+            <h2>確認用の給与明細（写真）</h2>
             {original.images.map((url, i) => (
               <ImagePreview
                 key={i}
@@ -260,7 +260,7 @@ export default function App() {
               <summary>元のメモ・写真と見比べる</summary>
               <p className="quote">
                 {original.text ||
-                  "上の写真を拡大して、読み取り内容と見比べられます。"}
+                  "上の写真を拡大して、表の内容と見比べられます。"}
               </p>
             </details>
           </section>

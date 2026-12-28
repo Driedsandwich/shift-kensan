@@ -54,7 +54,11 @@ type Props = {
   provider: string;
   error: string;
   onExtract: (i: ExtractionInput) => void;
-  onManual: (prefecture: string, payType: "hourly" | "class") => void;
+  onManual: (
+    prefecture: string,
+    payType: "hourly" | "class",
+    original: { text: string; images: string[] },
+  ) => void;
 };
 export function InputPanel({
   busy,
@@ -273,7 +277,10 @@ export function InputPanel({
                     ? "文を表にする（AIは使いません）"
                     : "AI で読む（数秒かかります）"}
           </button>
-          <button disabled={busy} onClick={() => onManual(prefecture, payType)}>
+          <button
+            disabled={busy}
+            onClick={() => onManual(prefecture, payType, { text, images })}
+          >
             表を手で入力する
           </button>
         </div>
