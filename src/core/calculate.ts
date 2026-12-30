@@ -138,7 +138,7 @@ export function calculate(raw: Sheet, options: Settings): Calculation {
         else
           work.set(
             m,
-            (work.get(m) ?? false) || !["授業", "勤務"].includes(block.kind),
+            (work.get(m) ?? true) && !["授業", "勤務"].includes(block.kind),
           );
       }
     }

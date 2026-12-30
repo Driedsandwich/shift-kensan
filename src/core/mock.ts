@@ -12,13 +12,23 @@ import { dayNumber, dayString } from "./time";
 const rangePattern =
   /(\d{1,2}):([0-5]\d)\s*(?:〜|～|~|—|－|-|から)\s*(?:翌(?:日)?)?(\d{1,2}):([0-5]\d)/g;
 const paidPattern =
-  /(?:支払(?:われた)?(?:額)?|支給(?:額)?|受取(?:額)?)\s*(?:は\s*)?(\d+)\s*円/;
+  /(?<!(?:月間|月額|月合計)\s*の?\s*)(?<!予定\s*の?\s*)(?:支払(?:われた)?(?:額)?|支給(?:額)?|受取(?:額)?)\s*(?:は\s*)?(\d+)\s*円(?!\s*\(\s*予定(?:のみ)?\s*\))/;
 const noBreakPattern = /休憩\s*(?:なし|0分)/;
 const weekdayPattern =
   /([月火水木金土日])曜日?|(?<![^\s、,・。とは(])([月火水木金土日])(?=[\s、,・。とはのにも)\d]|$)/g;
-const classCountPattern = /(?:授業\s*)?(\d+)\s*コマ/;
-const dailyClassCountPattern =
-  /(?:授業\s*)?(?!1\s*コマ\s*\d+\s*[分円])(\d+)\s*コマ/;
+// Text right after "準備15分" that says the work did not happen.
+const notDone =
+  "(?:\\s*\\(\\s*(?:予定のみ|この日はやっていない|誤記)\\s*\\)|" +
+  "\\s*(?:は|を|も)?\\s*(?:やって|行って|行なって|して)(?:い)?(?:ない|ません|なかった)|" +
+  "\\s*(?:は|を|も)?\\s*(?:やら|行わ|し)(?:なかった|ない|ず)|" +
+  "\\s*(?:は|を|も)?\\s*(?:やり|行い|し)ません|" +
+  "\\s*(?:は|も)?\\s*(?:なし|無し|なかった|ありません))";
+function classCount(text: string) {
+  const count = text.match(
+    /授業\s*(?:は|を)?\s*(\d+)\s*コマ(?!\s*\d+\s*円)|(?<!\d)(?!1\s*コマ\s*\d+\s*[分円])(\d+)\s*コマ/,
+  );
+  return count ? Number(count[1] ?? count[2]) : null;
+}
 function clock(h: string, m: string) {
   return `${h.padStart(2, "0")}:${m}`;
 }
@@ -29,6 +39,7 @@ function readBlocks(
 ) {
   const blocks: Block[] = [];
   const uncertain: string[] = [];
+  const zeroKinds = new Set<Block["kind"]>();
   for (const m of text.matchAll(rangePattern)) {
     const before = text.slice(Math.max(0, m.index! - 10), m.index!);
     const after = text.slice(
@@ -59,13 +70,25 @@ function readBlocks(
     );
     const explicit =
       durationFirst && Number(durationFirst[2]) !== 0 ? durationFirst : null;
-    const kindFirst = text.match(new RegExp(`${kind}\\s*(\\d+)\\s*分`));
-    const minutes = explicit?.[2] ?? kindFirst?.[1];
+    const kindFirst = text.match(
+      new RegExp(`${kind}\\s*(\\d+)\\s*分(?!${notDone})`),
+    );
+    const minutes = Number(explicit?.[2] ?? kindFirst?.[1] ?? durationFirst?.[2]);
+    if (
+      minutes === 0 ||
+      (Number.isNaN(minutes) &&
+        new RegExp(`${kind}\\s*\\d+\\s*分${notDone}`).test(text))
+    )
+      zeroKinds.add(kind);
     if (minutes) {
-      const before = explicit ? explicit[1] === "前" : kind === "準備";
+      const edge = explicit?.[1] ?? (kindFirst &&
+        text.slice(0, kindFirst.index).match(
+          /(?:^|[。、,.\n]|(?:勤務|授業)(?:の)?)\s*(前|後)に\s*$/,
+        )?.[1]);
+      const before = edge ? edge === "前" : kind === "準備";
       const relative: NonNullable<Block["relative"]> = {
         edge: before ? "before" : "after",
-        minutes: Number(minutes),
+        minutes,
       };
       const canNormalize =
         !explicit || blockSchema.shape.relative.safeParse(relative).success;
@@ -80,7 +103,7 @@ function readBlocks(
       });
     }
   }
-  return { blocks, uncertain };
+  return { blocks, uncertain, zeroKinds };
 }
 export function mockExtract(input: ExtractionInput): Sheet {
   if (input.sampleId)
@@ -164,7 +187,7 @@ export function mockExtract(input: ExtractionInput): Sheet {
   if (!chunks.length && text.trim()) chunks = [{ date: null, text }];
   const instructed = /指示|義務/.test(text);
   const shared = readBlocks(sharedText, input.payType, instructed);
-  const sharedClasses = Number(sharedText.match(classCountPattern)?.[1]) || null;
+  const sharedClasses = classCount(sharedText);
   let previousNoBreak = false;
   for (const chunk of chunks) {
     const s = blankShift(chunk.date);
@@ -179,7 +202,7 @@ export function mockExtract(input: ExtractionInput): Sheet {
     const inherited = previous ?? shared;
     s.blocks = local.blocks;
     s.uncertain = local.uncertain;
-    const localKinds = new Set(local.blocks.map((block) => block.kind));
+    const localKinds = new Set([...local.zeroKinds, ...local.blocks.map((block) => block.kind)]);
     for (const block of inherited.blocks) {
       if (localKinds.has(block.kind) || (noBreak && block.kind === "休憩"))
         continue;
@@ -189,15 +212,12 @@ export function mockExtract(input: ExtractionInput): Sheet {
       );
     }
     s.evidence = chunk.text.slice(0, 1500);
-    const fallbackClasses = previous?.classes ?? sharedClasses;
-    const classesPattern =
-      fallbackClasses === null ? classCountPattern : dailyClassCountPattern;
-    s.classes = Number(chunk.text.match(classesPattern)?.[1]) || fallbackClasses;
+    s.classes = classCount(chunk.text) ?? previous?.classes ?? sharedClasses;
     const paid = chunk.text.match(paidPattern)?.[1];
-    s.paid =
-      paid === undefined
-        ? (previous?.paid ?? (sharedPaid === undefined ? null : Number(sharedPaid)))
-        : Number(paid);
+    const unknownPaid = /(?:支払|支給|受取)額?\s*(?:は\s*)?不明/.test(chunk.text);
+    if (paid !== undefined) s.paid = Number(paid);
+    else if (!unknownPaid)
+      s.paid = previous ? previous.paid : sharedPaid === undefined ? null : Number(sharedPaid);
     if (!s.blocks.length) s.blocks = blankShift().blocks;
     if (!noBreak && !s.blocks.some((b) => b.kind === "休憩"))
       s.uncertain.push(

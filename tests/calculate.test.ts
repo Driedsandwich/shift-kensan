@@ -168,3 +168,21 @@ it("最低賃金の通常分比較に割増支払を混ぜない", () => {
   expect(r.gap).toBe(0);
   expect(r.warnings.join()).toContain("総支払額だけ");
 });
+
+it("授業と重なる準備や報告書の時間を授業外の時間に含めない", () => {
+  const shift = s("2026-11-17", "17:00", "18:30", 0, [
+    b("16:50", "17:15", "準備"),
+    b("18:20", "18:40", "報告書"),
+    b("17:05", "17:10", "休憩"),
+  ]);
+  shift.blocks[0].kind = "授業";
+  for (const blocks of [shift.blocks, [...shift.blocks].reverse()]) {
+    const result = calculate(sheet([{ ...shift, blocks }]), defaultSettings);
+    expect(result.days[0]).toMatchObject({
+      minutes: 105,
+      outsideMinutes: 20,
+      breakMinutes: 5,
+      expected: 2625,
+    });
+  }
+});
