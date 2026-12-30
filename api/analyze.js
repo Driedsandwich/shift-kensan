@@ -19999,17 +19999,23 @@ function interval(start, end) {
 
 // src/core/mock.ts
 var rangePattern = /(\d{1,2}):([0-5]\d)\s*(?:〜|～|~|—|－|-|から)\s*(?:翌(?:日)?)?(\d{1,2}):([0-5]\d)/g;
-var paidPattern = /(?:支払(?:われた)?(?:額)?|支給(?:額)?|受取(?:額)?)\s*(?:は\s*)?(\d+)\s*円/;
+var paidPattern = /(?<!(?:月間|月額|月合計)\s*の?\s*)(?<!予定\s*の?\s*)(?:支払(?:われた)?(?:額)?|支給(?:額)?|受取(?:額)?)\s*(?:は\s*)?(\d+)\s*円(?!\s*\(\s*予定(?:のみ)?\s*\))/;
 var noBreakPattern = /休憩\s*(?:なし|0分)/;
 var weekdayPattern = /([月火水木金土日])曜日?|(?<![^\s、,・。とは(])([月火水木金土日])(?=[\s、,・。とはのにも)\d]|$)/g;
-var classCountPattern = /(?:授業\s*)?(\d+)\s*コマ/;
-var dailyClassCountPattern = /(?:授業\s*)?(?!1\s*コマ\s*\d+\s*[分円])(\d+)\s*コマ/;
+var notDone = "(?:\\s*\\(\\s*(?:\u4E88\u5B9A\u306E\u307F|\u3053\u306E\u65E5\u306F\u3084\u3063\u3066\u3044\u306A\u3044|\u8AA4\u8A18)\\s*\\)|\\s*(?:\u306F|\u3092|\u3082)?\\s*(?:\u3084\u3063\u3066|\u884C\u3063\u3066|\u884C\u306A\u3063\u3066|\u3057\u3066)(?:\u3044)?(?:\u306A\u3044|\u307E\u305B\u3093|\u306A\u304B\u3063\u305F)|\\s*(?:\u306F|\u3092|\u3082)?\\s*(?:\u3084\u3089|\u884C\u308F|\u3057)(?:\u306A\u304B\u3063\u305F|\u306A\u3044|\u305A)|\\s*(?:\u306F|\u3092|\u3082)?\\s*(?:\u3084\u308A|\u884C\u3044|\u3057)\u307E\u305B\u3093|\\s*(?:\u306F|\u3082)?\\s*(?:\u306A\u3057|\u7121\u3057|\u306A\u304B\u3063\u305F|\u3042\u308A\u307E\u305B\u3093))";
+function classCount(text) {
+  const count = text.match(
+    /授業\s*(?:は|を)?\s*(\d+)\s*コマ(?!\s*\d+\s*円)|(?<!\d)(?!1\s*コマ\s*\d+\s*[分円])(\d+)\s*コマ/
+  );
+  return count ? Number(count[1] ?? count[2]) : null;
+}
 function clock(h, m) {
   return `${h.padStart(2, "0")}:${m}`;
 }
 function readBlocks(text, payType, instructed) {
   const blocks = [];
   const uncertain = [];
+  const zeroKinds = /* @__PURE__ */ new Set();
   for (const m of text.matchAll(rangePattern)) {
     const before = text.slice(Math.max(0, m.index - 10), m.index);
     const after = text.slice(
@@ -20032,13 +20038,20 @@ function readBlocks(text, payType, instructed) {
       )
     );
     const explicit = durationFirst && Number(durationFirst[2]) !== 0 ? durationFirst : null;
-    const kindFirst = text.match(new RegExp(`${kind}\\s*(\\d+)\\s*\u5206`));
-    const minutes = explicit?.[2] ?? kindFirst?.[1];
+    const kindFirst = text.match(
+      new RegExp(`${kind}\\s*(\\d+)\\s*\u5206(?!${notDone})`)
+    );
+    const minutes = Number(explicit?.[2] ?? kindFirst?.[1] ?? durationFirst?.[2]);
+    if (minutes === 0 || Number.isNaN(minutes) && new RegExp(`${kind}\\s*\\d+\\s*\u5206${notDone}`).test(text))
+      zeroKinds.add(kind);
     if (minutes) {
-      const before = explicit ? explicit[1] === "\u524D" : kind === "\u6E96\u5099";
+      const edge = explicit?.[1] ?? (kindFirst && text.slice(0, kindFirst.index).match(
+        /(?:^|[。、,.\n]|(?:勤務|授業)(?:の)?)\s*(前|後)に\s*$/
+      )?.[1]);
+      const before = edge ? edge === "\u524D" : kind === "\u6E96\u5099";
       const relative = {
         edge: before ? "before" : "after",
-        minutes: Number(minutes)
+        minutes
       };
       const canNormalize = !explicit || blockSchema.shape.relative.safeParse(relative).success;
       if (!canNormalize)
@@ -20052,7 +20065,7 @@ function readBlocks(text, payType, instructed) {
       });
     }
   }
-  return { blocks, uncertain };
+  return { blocks, uncertain, zeroKinds };
 }
 function mockExtract(input2) {
   if (input2.sampleId)
@@ -20123,7 +20136,7 @@ function mockExtract(input2) {
   if (!chunks.length && text.trim()) chunks = [{ date: null, text }];
   const instructed = /指示|義務/.test(text);
   const shared = readBlocks(sharedText, input2.payType, instructed);
-  const sharedClasses = Number(sharedText.match(classCountPattern)?.[1]) || null;
+  const sharedClasses = classCount(sharedText);
   let previousNoBreak = false;
   for (const chunk of chunks) {
     const s = blankShift(chunk.date);
@@ -20134,7 +20147,7 @@ function mockExtract(input2) {
     const inherited = previous ?? shared;
     s.blocks = local.blocks;
     s.uncertain = local.uncertain;
-    const localKinds = new Set(local.blocks.map((block2) => block2.kind));
+    const localKinds = /* @__PURE__ */ new Set([...local.zeroKinds, ...local.blocks.map((block2) => block2.kind)]);
     for (const block2 of inherited.blocks) {
       if (localKinds.has(block2.kind) || noBreak && block2.kind === "\u4F11\u61A9")
         continue;
@@ -20144,11 +20157,12 @@ function mockExtract(input2) {
       );
     }
     s.evidence = chunk.text.slice(0, 1500);
-    const fallbackClasses = previous?.classes ?? sharedClasses;
-    const classesPattern = fallbackClasses === null ? classCountPattern : dailyClassCountPattern;
-    s.classes = Number(chunk.text.match(classesPattern)?.[1]) || fallbackClasses;
+    s.classes = classCount(chunk.text) ?? previous?.classes ?? sharedClasses;
     const paid = chunk.text.match(paidPattern)?.[1];
-    s.paid = paid === void 0 ? previous?.paid ?? (sharedPaid === void 0 ? null : Number(sharedPaid)) : Number(paid);
+    const unknownPaid = /(?:支払|支給|受取)額?\s*(?:は\s*)?不明/.test(chunk.text);
+    if (paid !== void 0) s.paid = Number(paid);
+    else if (!unknownPaid)
+      s.paid = previous ? previous.paid : sharedPaid === void 0 ? null : Number(sharedPaid);
     if (!s.blocks.length) s.blocks = blankShift().blocks;
     if (!noBreak && !s.blocks.some((b) => b.kind === "\u4F11\u61A9"))
       s.uncertain.push(
