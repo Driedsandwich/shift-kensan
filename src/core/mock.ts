@@ -77,7 +77,9 @@ function readBlocks(
     if (
       minutes === 0 ||
       (Number.isNaN(minutes) &&
-        new RegExp(`${kind}\\s*\\d+\\s*分${notDone}`).test(text))
+        new RegExp(
+          `${kind}(?:\\s*\\d+\\s*分)?(?:した|しました)?${notDone}`,
+        ).test(text))
     )
       zeroKinds.add(kind);
     if (minutes) {
