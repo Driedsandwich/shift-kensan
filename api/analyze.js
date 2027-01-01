@@ -20042,7 +20042,9 @@ function readBlocks(text, payType, instructed) {
       new RegExp(`${kind}\\s*(\\d+)\\s*\u5206(?!${notDone})`)
     );
     const minutes = Number(explicit?.[2] ?? kindFirst?.[1] ?? durationFirst?.[2]);
-    if (minutes === 0 || Number.isNaN(minutes) && new RegExp(`${kind}\\s*\\d+\\s*\u5206${notDone}`).test(text))
+    if (minutes === 0 || Number.isNaN(minutes) && new RegExp(
+      `${kind}(?:\\s*\\d+\\s*\u5206)?(?:\u3057\u305F|\u3057\u307E\u3057\u305F)?${notDone}`
+    ).test(text))
       zeroKinds.add(kind);
     if (minutes) {
       const edge = explicit?.[1] ?? (kindFirst && text.slice(0, kindFirst.index).match(
